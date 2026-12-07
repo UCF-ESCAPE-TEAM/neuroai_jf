@@ -30,3 +30,18 @@ from .base import BaseBrainModelConfig as BaseBrainModelConfig
 from .base import BaseModelConfig as BaseModelConfig  # used for configs
 from .base import BrainModelBuildContext as BrainModelBuildContext
 from .simpleconv import SimpleConvTimeAgg as SimpleConvTimeAgg
+from . import cnn1d_pose as _cnn1d_pose  # noqa: F401
+
+from . import ulhm_pose as _ulhm_pose  # noqa: F401 
+
+from . import st_tcn_pose as _StTcnPoseModel  # noqa: F401
+from . import neuraldrive_pose as _NeuralDrivePose
+
+from . import st_lstm_pose as _StLstmPoseModel  # noqa: F401
+from . import st_tcn_pose_cmixup as _StTcnPoseCMixupModel  # noqa: F401  (StTcnPose + C-Mixup)
+from . import st_pose_transformer as _StPoseTransformerModel  # noqa: F401  (trunk + Conformer encoder, angle head)
+from . import st_vel_transformer as _StVelTransformerModel  # noqa: F401  (same trunk, velocity decoder)
+from . import emg_vel_transformer as _EmgVelTransformerModel  # noqa: F401  (StVelTransformer with a raw-signal channel gate)
+from . import ca_emgmamba as _CaEmgMambaModel  # noqa: F401  (CNN + channel attention + bidirectional Mamba, pose/vel heads)
+from . import ca_emgmamba_cmixup as _CaEmgMambaCMixupModel  # noqa: F401  (CaEmgMamba + C-Mixup training)
+from . import emgformer as _EmgFormerModel  # noqa: F401  (EgoEMG EMGFormer: TDS featurizer + RoPE Transformer, optional zero-phase filter)
