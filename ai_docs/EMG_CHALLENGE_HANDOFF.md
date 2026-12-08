@@ -323,3 +323,68 @@ In `NIPS_CHALLENGE_2026`: `submission/TRANSFORMER_SUBMISSION_TUTORIAL.md`, `prep
 In the claude.ai project under `claude/`: copies of the above plus `environment_setup.md`, `neuralbench_slurm_infra.md`, `slurm_tutorial.md`, `lstm_tutorial.md`, and the model, YAML and submission files.
 
 **Things this file cannot confirm:** whether R3 finished, whether any transformer or EMGFormer config has been trained since Nov 23, and the final leaderboard result. Check the Google Sheet and the repos.
+
+---
+
+## Part 4. Session notes, 2026-12-07 (Claude Code, wenlab-workstation): cross-subject protocol
+
+Goal raised by Jirui: evaluate cross-subject generalisation for the IROS 2027 paper. Train on all training users and stages, early-stop on held-out validation users, test on different held-out users.
+
+### 4.1 Facts checked in `data/Salter2024Emg2pose/emg2pose_metadata.csv`
+
+- 25253 recordings, 29 stages: 23 training stages and 6 held-out stages with zero training users (CountingUpDownFaceSideAway, CountingUpDownFingerWigglingSpreading, FingerFreeform, HandOverHandCountingUpDownFingerWigglingSpreading, HookEmHornsOKScissors, ShakaVulcanPeace).
+- Paper split by user, disjoint user sets:
+
+| split | generalization | users | stages | recordings |
+|---|---|---|---|---|
+| train | none | 158 | 23 | 17136 |
+| val | user | 15 | 23 | 1618 |
+| val | user_stage | 15 | 6 | 332 |
+| test | user | 20 | 23 | 2172 |
+| test | user_stage | 20 | 6 | 456 |
+| test | stage | 158 | 6 | 3539 |
+
+- `datasets/heldout_user.yaml` filters only the test split, so its val set still contains the 332 `user_stage` recordings (val users on held-out stages).
+
+### 4.2 How dataset variants work
+
+`--dataset <stem>` layers `neuralbench-repo/neuralbench/tasks/emg/pose/datasets/<stem>.yaml` over `tasks/emg/pose/config.yaml`. `data.study` is an ordered chain of event transforms (source, duration filter, `keep_held_out_user_stage_test` QueryEvents, PredefinedSplit); a variant may override any step or append new ones. New `datasets/` files are auto-discovered.
+
+### 4.3 Proposed variants (not yet created as of 2026-12-07)
+
+`datasets/heldout_user_strict.yaml`, the cross-subject protocol (all 23 training stages, held-out-stage recordings dropped from every split):
+
+```yaml
+data:
+  study:
+    keep_held_out_user_stage_test:
+      query: "generalization in ['none', 'user']"
+```
+
+`datasets/single_stage_heldout_user.yaml`, same users but one stage (one file per stage; only the 23 training stages work):
+
+```yaml
+data:
+  study:
+    keep_single_stage:
+      name: QueryEvents
+      query: "stage == 'FingerWigglingSpreading'"
+    keep_held_out_user_stage_test:
+      query: "split != 'test' or generalization == 'user'"
+```
+
+Run and verify:
+
+```bash
+neuralbench emg pose -m <model> --dataset heldout_user_strict --debug   # "Dataset summary": train only none, val/test only user
+neuralbench emg pose -m <model> --dataset heldout_user_strict
+```
+
+### 4.4 Why nothing else is needed
+
+- **No re-prepare.** The feature cache (`EmgExtractor._get_data`, 413 GB in CACHE_DIR) is keyed per recording, with the StandardScaler fit per recording, so variants that only filter or relabel the events table reuse it. Only the experiment hash and result directory change. Re-extraction happens only if an extractor setting changes (`scaler`, `frequency`, `filter`, `picks`).
+- **No new model YAML.** `-m` (model) and `--dataset` (split) are independent layers. Create a new model YAML only for different hyper-parameters (patience, epochs, batch) or use the existing `_newton` variants on the cluster.
+
+### 4.5 Reporting guidance for the paper
+
+Report per-subject MAE (`mae_subject_mean`, `mae_subject_std` are already logged). State that val and test are both held-out users. Expect about 12 degrees for CaEmgMamba held-out-user against about 17 on `user_stage`. A k-fold over users (PredefinedSplit with a `user_index` test query) is the extension if tighter error bars are wanted. Per-window normalisation inside the model remains mandatory.

@@ -1,0 +1,19 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+# emg/pose cross-subject protocol (emg2pose Table 4, "user" column, applied to
+# validation as well as test). Recordings of the 6 held-out stages are removed
+# from every split, so:
+#   train: 158 training users, 23 training stages   (generalization == 'none')
+#   val  : 15 held-out users, the same 23 stages    (generalization == 'user')
+#   test : 20 other held-out users, the same stages (generalization == 'user')
+# The three user groups are disjoint. Unlike heldout_user.yaml, which filters
+# only the test split, early stopping here also sees unseen users only.
+# The feature cache is per recording, so nothing has to be re-prepared.
+data:
+  study:
+    keep_held_out_user_stage_test:
+      query: "generalization in ['none', 'user']"
