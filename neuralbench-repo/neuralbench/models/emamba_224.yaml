@@ -1,0 +1,112 @@
+brain_model_config:
+  =replace=: true
+  name: "EMamba"
+  sfreq: 2000.0
+  # ======================================================================
+  # EMamba (Zhang et al., Biomed. Signal Process. Control 121, 2026, 110296)
+  # adapted from gesture classification to pose regression.
+  # See neuraltrain/models/emamba.py for what follows the paper and what does not.
+  #
+  # EMG -> feature heatmap (no parameters). Per-electrode z-score over the
+  # 5-s window, then RMS / MAV / STD in sliding windows, each feature min-max
+  # scaled per sample. REQUIRED for Codabench: the image does not depend on
+  # the input amplitude unit.
+  #   window_ms 100, hop_ms 20 -> 250 frames (50 Hz); image = 3 x 16 x 250
+  #   (features x electrodes x frames). hop_ms = window_ms gives the paper's
+  #   non-overlapping windows (50 frames at 100 ms).
+  #   features: any of rms, mav, std, wl, zc (paper best: rms, mav, std)
+  # ======================================================================
+  channel_zscore: true
+  norm_eps: 1.0e-12
+  window_ms: 100.0
+  hop_ms: 20.0
+  features: [rms, mav, std]
+  feat_norm: minmax
+  # Paper resolution: bicubic resize to 224 x 224 (rows still electrodes,
+  # columns still time), 4x4 patches -> 56 x 56 = 3136 tokens in stage 1,
+  # then 28 / 14 / 7 per side. About 3x the scan length of emamba.yaml.
+  image_size: [224, 224]
+  patch_size: [4, 4]
+  # ======================================================================
+  # ResNet-SSM backbone: 4 stages, patch merging in between. Each block splits
+  # the channels in two, runs a 3x3-conv ResNet branch on one half and a VMamba
+  # SS2D branch (4 scan directions) on the other, concatenates, shuffles the
+  # channels and adds the input.
+  #   dims [128, 256, 512, 1024], depths [2, 2, 2, 2] = paper defaults (21.7 M)
+  #   dims [64, 128, 256, 512] = paper "Dim A" (5.9 M)
+  # dt_rank 0 = ceil(branch width / 16).
+  # scan_impl: auto  -> mamba_ssm CUDA kernel when installed and on a GPU,
+  #                     pure-PyTorch scan otherwise (same weights either way)
+  #            torch -> always the pure-PyTorch scan (one Python step per token)
+  # scan_checkpoint: pure-PyTorch scan only; re-runs the scan in backward
+  #                  instead of storing it (same gradients, less memory).
+  # ======================================================================
+  dims: [128, 256, 512, 1024]
+  depths: [2, 2, 2, 2]
+  d_state: 16
+  ssm_expand: 2.0
+  dt_rank: 0
+  ssm_conv: 3
+  dropout: 0.1
+  scan_impl: auto
+  scan_checkpoint: true
+  # ======================================================================
+  # Temporal decoder (not in the paper, which pools to one class vector):
+  # every stage is averaged over the electrode axis, projected to dec_dim,
+  # upsampled to the frame rate and summed. Then the head, then linear
+  # upsampling to 2 kHz.
+  # head: pose = absolute angles per frame; vel = position + velocity fusion
+  # (position_steps / vel_scale / fuse_gain are only read by head: vel).
+  # ======================================================================
+  dec_dim: 256
+  head: pose
+  position_steps: 12
+  vel_scale: 0.02
+  fuse_gain: 0.1
+
+# OHEM, as in the transformer YAMLs (keep the hardest 30 % of frames at full
+# weight, the rest at 0.1).
+loss:
+  =replace=: true
+  name: OhemRegressionLoss
+  keep_fraction: 0.3
+  easy_weight: 0.1
+  select: frame
+  base: l1
+  weight_in_eval: false
+
+# Same optimiser block as st_{pose,vel}_transformer.yaml so runs are comparable.
+lightning_optimizer_config:
+  =replace=: true
+  optimizer:
+    name: AdamW
+    lr: 3.0e-4
+    kwargs:
+      weight_decay: 0.05
+      betas: [0.9, 0.98]
+  scheduler:
+    name: OneCycleLR
+    kwargs:
+      max_lr: 3.0e-4
+      pct_start: 0.1
+      anneal_strategy: cos
+      div_factor: 25.0
+      final_div_factor: 100.0
+  interval: step
+trainer_config:
+  gradient_clip_val: 1.0
+  n_epochs: 40
+  patience: 15
+
+# ======================================================================
+# Ablation plan (one change per run):
+#   A  emamba_224.yaml                    native grid vs the paper's 224 x 224
+#   B  dims: [64, 128, 256, 512]          paper Dim A, 5.9 M parameters
+#   C  hop_ms: 100                        the paper's non-overlapping windows
+#   D  features: [rms] / + wl, zc         feature ablation (paper Table 5)
+#   E  depths: [2, 4, 2, 2]               paper's alternative depth
+#   F  head: vel                          pose vs velocity head, same trunk
+# ======================================================================
+
+csv_config: {}
+delete_checkpoints_on_exit: false
