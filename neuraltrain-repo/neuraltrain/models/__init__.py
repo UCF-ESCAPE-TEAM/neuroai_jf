@@ -46,3 +46,4 @@ from . import ca_emgmamba as _CaEmgMambaModel  # noqa: F401  (CNN + channel atte
 from . import ca_emgmamba_cmixup as _CaEmgMambaCMixupModel  # noqa: F401  (CaEmgMamba + C-Mixup training)
 from . import emgformer as _EmgFormerModel  # noqa: F401  (EgoEMG EMGFormer: TDS featurizer + RoPE Transformer, optional zero-phase filter)
 from . import ca_emgmamba_subj as _CaEmgMambaSubjModel  # noqa: F401  (CaEmgMamba + subject head and task/subject decorrelation, PTSM-style)
+from . import adammbnet as _AdaMMBNetModel  # noqa: F401  (AdaMMBNet, Kim & Kang IROS 2025: sliding sub-window CNN + Mamba regressor + RSD/BMP alignment)

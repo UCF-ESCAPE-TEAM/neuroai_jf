@@ -1,0 +1,127 @@
+brain_model_config:
+  =replace=: true
+  name: "AdaMMBNet"
+  sfreq: 2000.0
+  # ======================================================================
+  # AdaMMBNet (Kim & Kang, IROS 2025) adapted from one wrist angle on Ninapro
+  # DB2 to 20 joint angles on emg2pose. See neuraltrain/models/adammbnet.py for
+  # what follows the paper and what does not.
+  #
+  # Input: z-score per electrode over the 5-s window (REQUIRED for Codabench;
+  # the paper feeds raw sEMG).
+  #
+  # Secondary segmentation: sub-windows of sub_window samples, one every
+  # sub_step samples (paper: 200 / 10 inside a 1800-sample window = 161
+  # sub-windows). Here 1000 / 10 inside 10000 samples; the input is zero-padded
+  # by 990 samples so there are 1000 sub-windows, one pose frame per 10 samples
+  # (200 Hz).
+  #   align: causal -> a frame is predicted from the 1000 samples before it
+  #                    (the paper predicts the angle after the window)
+  #          center -> the sub-window is centred on its frame
+  # ======================================================================
+  norm_eps: 1.0e-12
+  sub_window: 1000
+  sub_step: 10
+  align: causal
+  # ======================================================================
+  # CNN feature extractor on each (16 electrodes x 1000 samples) sub-window:
+  # three Conv2d-BatchNorm-ReLU stages, max-pooling along time after the first
+  # two, mean over the last map -> one vector of feature_dim values (paper: 36).
+  # The paper gives map sizes only; kernels, filter counts and pooling are
+  # choices of this implementation.
+  #   stage 1: 16 filters, kernel (3 electrodes, 6 samples), pool 5
+  #   stage 2: 32 filters, kernel (5, 4), pool 2
+  #   stage 3: 36 filters, kernel (3, 3)
+  # sub_step must be a multiple of the product of cnn_pools (10).
+  # cnn_impl: shared   -> one pass over the whole window, exact in eval mode
+  #           explicit -> cut all 1000 sub-windows and run the CNN on each
+  #                       (reference; about 100x the memory)
+  # ======================================================================
+  cnn_channels: [16, 32]
+  cnn_kernels: [[3, 6], [5, 4], [3, 3]]
+  cnn_pools: [5, 2]
+  feature_dim: 36
+  cnn_dropout: 0.0
+  cnn_impl: shared
+  # ======================================================================
+  # Regressor: n_layers x (Mamba -> BatchNorm -> ReLU), then an MLP per token.
+  #   n_layers: 2 = AdaMMBNet, 1 = AdaMMBNet-Light
+  #   mamba: mamba1 -> Mamba block of ca_emgmamba (runs everywhere)
+  #          mamba2 -> mamba_ssm.Mamba2, as in the paper; needs mamba_ssm and a
+  #                    GPU; not tested where this model was written
+  # The Mamba is unidirectional, so with align: causal a frame depends on past
+  # samples only (apart from the window z-score).
+  # ======================================================================
+  mamba: mamba1
+  n_layers: 2
+  d_state: 16
+  d_conv: 4
+  expand: 2
+  mamba2_headdim: 12
+  mamba2_chunk_size: 250
+  scan_impl: auto
+  scan_checkpoint: true
+  mlp_hidden: 64
+  dropout: 0.0
+  # ======================================================================
+  # RSD + BMP (paper Eq. 4-6), training only. The paper aligns a labeled source
+  # subject with unlabeled data of the target subject. Zero-shot evaluation has
+  # no target data, so each batch is split into two user-disjoint halves and
+  # their CNN feature subspaces are aligned instead.
+  #   loss += rsd_weight * RSD + bmp_weight * BMP        (beta, gamma)
+  #   rsd_tokens: feature vectors sampled per half
+  #   rsd_rank:   leading feature directions compared; must be < feature_dim
+  # The paper does not report beta and gamma; these are starting values.
+  # rsd_weight 0 and bmp_weight 0 = the paper's model without adaptation.
+  # Logged: train/loss_rsd, train/loss_bmp, train/rsd_raw, train/bmp_raw,
+  #         train/rsd_users_in_batch (the last three one step late).
+  # ======================================================================
+  rsd_weight: 1.0e-3
+  bmp_weight: 1.0e-5
+  rsd_tokens: 512
+  rsd_rank: 8
+
+# The paper trains with mean squared error. For a like-for-like comparison with
+# the ca_emgmamba runs, replace this block with the OhemRegressionLoss block of
+# ca_emgmamba_pose.yaml.
+loss:
+  =replace=: true
+  name: MSELoss
+
+# The paper does not report its optimiser; this is the block used by the other
+# models of this repository.
+lightning_optimizer_config:
+  =replace=: true
+  optimizer:
+    name: AdamW
+    lr: 3.0e-4
+    kwargs:
+      weight_decay: 0.05
+      betas: [0.9, 0.98]
+  scheduler:
+    name: OneCycleLR
+    kwargs:
+      max_lr: 3.0e-4
+      pct_start: 0.1
+      anneal_strategy: cos
+      div_factor: 25.0
+      final_div_factor: 100.0
+  interval: step
+trainer_config:
+  gradient_clip_val: 1.0
+  n_epochs: 40
+  patience: 15
+
+# ======================================================================
+# Ablation plan (one change per run; compare on --dataset heldout_user):
+#   A  rsd_weight 0, bmp_weight 0     no alignment (paper's baseline model)
+#   B  this file                      alignment between user groups
+#   C  n_layers: 1                    AdaMMBNet-Light
+#   D  mamba: mamba2                  the paper's Mamba version
+#   E  sub_window: 200                the paper's sub-window length
+#   F  align: center                  non-causal alignment
+#   G  OHEM loss block                same loss as ca_emgmamba_pose
+# ======================================================================
+
+csv_config: {}
+delete_checkpoints_on_exit: false
