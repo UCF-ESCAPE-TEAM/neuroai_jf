@@ -1,0 +1,169 @@
+brain_model_config:
+  =replace=: true
+  name: "SelfAttMambaCond"
+  sfreq: 2000.0
+  # ======================================================================
+  # Per-window normalisation (WindowNorm, no parameters): z-score of every
+  # electrode over its own 5-s window. REQUIRED for Codabench (the server
+  # feeds EMG at another scale). No EmgPreproc front end.
+  # ======================================================================
+  norm_eps: 1.0e-12
+  # ======================================================================
+  # Per-electrode 1-D CNN. The SAME network (shared weights) runs on every
+  # electrode separately; electrodes are not mixed here. One entry per stage:
+  #   Conv1d(stride) -> GroupNorm -> GELU -> Dropout
+  #   stage 1  k 31, stride 5 : 2000 -> 400 Hz, 16 ch
+  #   stage 2  k  9, stride 4 :  400 -> 100 Hz, 32 ch
+  #   stage 3  k  5, stride 2 :  100 ->  50 Hz, 48 ch  (= electrode token size E)
+  # -> 16 electrode tokens of size 48 per frame, 250 frames per 5-s window.
+  # The stem runs on batch * 16 sequences, so it is the memory-heavy part;
+  # widen stem_channels with care.
+  # ======================================================================
+  stem_channels: [16, 32, 48]
+  stem_kernels: [31, 9, 5]
+  stem_strides: [5, 4, 2]
+  stem_groups: 8
+  stem_dropout: 0.1
+  # ======================================================================
+  # Self-attention ACROSS the 16 electrode tokens of each frame (not across
+  # time; Mamba does time). Pre-norm blocks, identity at initialisation.
+  #   att_layers   0 = no attention (per-electrode stem control)
+  #   att_rel_pos  circular = one learned bias per head and per ring offset
+  #                (j - i) mod 16; a rotated band only rolls the tokens
+  #                none     = no position information between electrodes
+  #   att_abs_pos  true adds a learned embedding per electrode slot (gives up
+  #                the rotation equivariance)
+  # ======================================================================
+  att_layers: 2
+  att_heads: 4
+  att_mlp_ratio: 2.0
+  att_dropout: 0.1
+  att_rel_pos: circular
+  att_abs_pos: false
+  # ======================================================================
+  # Electrodes -> one vector per frame.
+  #   concat    16 x 48 = 768 values, projected to d_model; keeps which
+  #             electrode is where (default)
+  #   attnpool  learned weight per electrode and frame, weighted sum (48);
+  #             rotation-invariant; weights readable with electrode_weights()
+  #   mean      plain average over electrodes (48); rotation-invariant
+  # ======================================================================
+  merge: concat
+  # ======================================================================
+  # User conditioning (REACT-style; neuraltrain/models/selfattmamba_cond.py).
+  # A user embedding is computed from up to cond_max_clips earlier windows of
+  # the same user (EMG only) and turned into a scale and a shift (FiLM) of the
+  # electrode tokens. Identity at initialisation.
+  #   cond_position  tokens = before the electrode attention (default)
+  #                  merged = after it, before the Mamba encoder
+  #   n_subjects     upper bound on the training user index (158 train users)
+  #   bank_size      clip summaries remembered per training user
+  # val/* and test/* from NeuralBench are ZERO-CALIBRATION numbers (no user
+  # ids at evaluation); calibrated evaluation needs a per-user script that
+  # calls model.set_calibration(clips).
+  # ======================================================================
+  cond_position: tokens
+  cond_dim: 64
+  cond_hidden: 128
+  cond_dropout: 0.1
+  n_subjects: 256
+  bank_size: 16
+  cond_max_clips: 16
+
+  # ======================================================================
+  # Mamba temporal encoder: identical to ca_emgmamba_pose.yaml (the blocks
+  # are imported from ca_emgmamba.py), so the two models differ in the
+  # stem and the head only.
+  # ======================================================================
+  d_model: 192
+  n_layers: 4
+  d_state: 16
+  expand: 2
+  d_conv: 4
+  dt_rank: 0
+  bidirectional: true
+  enc_dropout: 0.1
+  scan_impl: auto
+  scan_checkpoint: true
+  # ======================================================================
+  # MLP head per frame: d_model -> head_hidden -> 20 joint angles.
+  # head_hidden: 0 = linear readout (the CaEmgMamba pose head).
+  # ======================================================================
+  head_hidden: 192
+  head_dropout: 0.1
+
+# OHEM, as in the transformer YAMLs (keep the hardest 30 % of frames at full
+# weight, the rest at 0.1).
+loss:
+  =replace=: true
+  name: OhemRegressionLoss
+  keep_fraction: 0.3
+  easy_weight: 0.1
+  select: frame
+  base: l1
+  weight_in_eval: false
+
+# Same optimiser block as st_{pose,vel}_transformer.yaml so runs are comparable.
+lightning_optimizer_config:
+  =replace=: true
+  optimizer:
+    name: AdamW
+    lr: 3.0e-4
+    kwargs:
+      weight_decay: 0.05
+      betas: [0.9, 0.98]
+  scheduler:
+    name: OneCycleLR
+    kwargs:
+      max_lr: 3.0e-4
+      pct_start: 0.1
+      anneal_strategy: cos
+      div_factor: 25.0
+      final_div_factor: 100.0
+  interval: step
+trainer_config:
+  gradient_clip_val: 1.0
+  n_epochs: 40
+  patience: 15
+
+# ======================================================================
+# Ablation plan (one change per run; all on --dataset heldout_user_strict,
+# each scored twice: zero calibration and k calibration clips per test user):
+#   A  selfattmamba.yaml                 same backbone, no conditioning
+#   B  this file, evaluated with k = 0   does training with conditioning change
+#                                        the zero-shot model?
+#   C  this file, k = 1, 2, 4, 8, 16     gain as a function of the clip count
+#   D  cond_position: merged             where the FiLM acts
+#   E  bank_size: 4 / 64                 how many clips the bank remembers
+# ======================================================================
+
+csv_config: {}
+delete_checkpoints_on_exit: false
+
+# ======================================================================
+# Newton (UCF GPU cluster) SLURM resources -- from tutorial/neuralbench_slurm_infra.md.
+# Top-level `infra:` merges key by key into neuralbench/defaults/config.yaml
+# and is NOT part of the cache key, so this file shares results with the
+# non-_newton YAML of the same name. 2 GPUs, DDP (one process per GPU):
+# data.batch_size (128) is per device, so the effective batch is 256.
+# Launch from a compute node, never evuser2:
+#   srun -p short --pty bash
+#   module purge && module load anaconda/anaconda-2024.10 && conda activate challenge_2026
+#   export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
+#   neuralbench emg pose -m <this file's stem>      # inside tmux; -r retries a failed job
+# Do not put `module purge` in slurm_setup (the anaconda modulefile loops on unload).
+# ======================================================================
+infra:
+  gpus_per_node: 2
+  tasks_per_node: 2          # one process per GPU; needs slurm_use_srun: true
+  cpus_per_task: 10          # keep equal to N_CPUS (data.num_workers) in ~/.neuralbench/config.json
+  mem_gb: 64
+  timeout_min: 2880          # 48 h; `normal` has no partition limit
+  slurm_use_srun: true
+  slurm_additional_parameters:
+    exclude: "evc[1-13,15-21,26]"   # stay on evc22-50
+    mail-type: "END,FAIL"
+    mail-user: "ji045311@ucf.edu"
+  slurm_setup:
+    - "unset OPENBLAS_NUM_THREADS MKL_NUM_THREADS"
+    - "export OMP_NUM_THREADS=$SLURM_CPUS_PER_TASK"
