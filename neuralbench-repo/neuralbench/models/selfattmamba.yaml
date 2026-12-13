@@ -34,12 +34,12 @@ brain_model_config:
   #   att_abs_pos  true adds a learned embedding per electrode slot (gives up
   #                the rotation equivariance)
   # ======================================================================
-  att_layers: 2
-  att_heads: 4
-  att_mlp_ratio: 2.0
-  att_dropout: 0.1
-  att_rel_pos: circular
-  att_abs_pos: false
+  att_layers: 0
+  # att_heads: 4
+  # att_mlp_ratio: 2.0
+  # att_dropout: 0.1
+  # att_rel_pos: circular
+  # att_abs_pos: false
   # ======================================================================
   # Electrodes -> one vector per frame.
   #   concat    16 x 48 = 768 values, projected to d_model; keeps which
