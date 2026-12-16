@@ -129,13 +129,13 @@ delete_checkpoints_on_exit: false
 # data.batch_size (128) is per device, so the effective batch is 256.
 # Cluster rules since the Dec 2026 Newton update (Slurm 25.11.9):
 #   - every job needs an allocation account (--account); set slurm_account below
-#   - every job must request at least 1 GPU (no CPU-only jobs), including the
+#   - every job needs a walltime (--time) and at least 1 GPU, including the
 #     interactive session used to launch
 #   - maximum job time is 7 days (timeout_min <= 10080)
 #   - `highgpu` nodes need at least 4 GPUs; this file stays on `normal`
 #   - `jobstats <jobID>` reports CPU/GPU efficiency after a run
 # Launch from a compute node, never evuser2:
-#   srun -p short --account=ji045311 --gpus=1 --pty bash
+#   srun -p short --account=ywen --gpus=1 --time=02:00:00 --pty bash
 #   module purge && module load anaconda/anaconda-2024.10 && conda activate challenge_2026
 #   export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
 #   neuralbench emg pose -m <this file's stem>      # inside tmux; -r retries a failed job
@@ -147,7 +147,7 @@ infra:
   cpus_per_task: 10          # keep equal to N_CPUS (data.num_workers) in ~/.neuralbench/config.json
   mem_gb: 64
   timeout_min: 2880          # 48 h; cluster maximum is 7 days (10080)
-  slurm_account: "ji045311"   # allocation account; written to the job script as #SBATCH --account=ji045311
+  slurm_account: "ywen"      # allocation account; written to the job script as #SBATCH --account=ywen
   slurm_use_srun: true
   slurm_additional_parameters:
     exclude: "evc[1-13,15-21,26]"   # stay on evc22-50
