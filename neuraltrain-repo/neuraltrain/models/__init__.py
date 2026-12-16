@@ -47,3 +47,4 @@ from . import ca_emgmamba_cmixup as _CaEmgMambaCMixupModel  # noqa: F401  (CaEmg
 from . import emgformer as _EmgFormerModel  # noqa: F401  (EgoEMG EMGFormer: TDS featurizer + RoPE Transformer, optional zero-phase filter)
 from . import selfattmamba as _SelfAttMambaModel  # noqa: F401  (per-electrode CNN + electrode self-attention + bidirectional Mamba, MLP head)
 from . import selfattmamba_cond as _SelfAttMambaCondModel  # noqa: F401  (SelfAttMamba + REACT-style user conditioning: FiLM from calibration clips)
+from . import chanattmamba as _ChanAttMambaModel  # noqa: F401  (SelfAttMamba with the SE/ECA channel-attention gate in place of electrode self-attention)
