@@ -48,7 +48,7 @@ brain_model_config:
   #             rotation-invariant; weights readable with electrode_weights()
   #   mean      plain average over electrodes (48); rotation-invariant
   # ======================================================================
-  merge: concat
+  merge: attnpool
   # ======================================================================
   # Mamba temporal encoder: identical to ca_emgmamba_pose.yaml (the blocks
   # are imported from ca_emgmamba.py), so the two models differ in the
