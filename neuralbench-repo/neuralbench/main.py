@@ -102,8 +102,8 @@ class Experiment(BaseExperiment):
     # When True, raw per-window test predictions/targets are folded into the
     # cached ``run`` result (see ``WindowPredictionCollector``).
     save_test_predictions: bool = False
-    # Opt-in export of test predictions/targets to a chosen folder
-    # (``export: {enabled: true, folder: ...}``); see ``prediction_export.py``.
+    # Opt-in export of test predictions/targets to ``<run folder>/export``
+    # (``export: {enabled: true}``); see ``prediction_export.py``.
     export: PredictionExport = PredictionExport()
 
     # Weights & Biases
@@ -318,7 +318,13 @@ class Experiment(BaseExperiment):
                     )
                 )
             if self.export.enabled:
-                callbacks.append(self.export.build())
+                uid_folder = self.infra.uid_folder()
+                if uid_folder is None:
+                    raise RuntimeError(
+                        "export.enabled=True requires an infra cache folder; "
+                        "configure ``infra.folder``."
+                    )
+                callbacks.append(self.export.build(uid_folder))
             if self.test_full_metrics:
                 callbacks.append(RecordingLevelEval())
             if self.test_full_retrieval_metrics:
@@ -481,9 +487,10 @@ class Experiment(BaseExperiment):
         """
         excluded = ["wandb_config", "csv_config", "brain_model_name", "space_name"]
         if not self.export.enabled:
-            # A disabled export block (whatever its folder) keeps the run on the
-            # cache key it has without the block; enabling it gives a fresh entry,
-            # so the test loop really runs instead of returning a cached result.
+            # A disabled export block keeps the run on the cache key it has
+            # without the block; enabling it gives a fresh entry (a new result
+            # folder), so the test loop really runs instead of returning a
+            # cached result, and the export lands in that new folder.
             excluded.append("export")
         wrapper = self.downstream_model_wrapper
         if wrapper is not None and wrapper.lora_config is None:

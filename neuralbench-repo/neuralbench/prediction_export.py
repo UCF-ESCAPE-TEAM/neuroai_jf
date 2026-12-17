@@ -1,17 +1,21 @@
-"""Opt-in export of test predictions and targets to a folder of your choice.
+"""Opt-in export of test predictions and targets into the run's result folder.
 
 Switched on from the experiment YAML (typically an ``*_eval.yaml`` that sets
 ``eval_only: true`` and ``pretrained_weights_fname``)::
 
     export:
       enabled: true
-      folder: /path/to/exports/R6_user_stage
       decimate: 40          # optional: keep every 40th frame (2 kHz -> 50 Hz)
 
 With ``enabled: false`` (the default) nothing here runs: no callback is added,
 the cache key of the run is unchanged, and evaluation behaves exactly as before.
 
-The folder receives plain files, readable without neuralbench:
+With ``enabled: true`` the files go to ``<result folder>/export/``, where the
+result folder is the run's own directory (``infra.uid_folder()``: the one that
+holds ``config.yaml``, the logs and ``metrics.csv``; its path is logged as
+"UID folder" at the start of the run and repeated when the export finishes).
+The ``export`` folder is created automatically and receives plain files,
+readable without neuralbench:
 
     y_pred.npy     float array (n_windows, n_frames, n_outputs), model output
     y_true.npy     same shape, the target the metrics were computed against
@@ -25,7 +29,7 @@ set to NaN in ``y_true`` and in ``y_pred``. Use ``np.nanmean`` or mask on
 
 Unlike ``save_test_predictions`` (``WindowPredictionCollector``), which streams
 flattened chunks into the run's cache folder for ``Experiment.test_predictions``,
-this writes to a user-chosen destination, restores the (frames, outputs) axes
+this writes plain ``.npy`` / ``.csv`` files, restores the (frames, outputs) axes
 and records which user / stage / side / time span each window came from.
 """
 
@@ -53,24 +57,21 @@ class PredictionExport(pydantic.BaseModel):
 
     # Master switch. False: evaluation runs exactly as without this block.
     enabled: bool = False
-    # Destination folder (created if missing; existing export files are overwritten).
-    folder: str | None = None
     # Keep every n-th frame of each window. 1 = every frame. At 2 kHz, 40 gives
     # 50 Hz and files 40x smaller (full rate: ~0.8 MB per window and array).
     decimate: int = pydantic.Field(default=1, ge=1)
     # Storage type of the two arrays.
     dtype: tp.Literal["float32", "float16", "float64"] = "float32"
 
-    @pydantic.model_validator(mode="after")
-    def _folder_needed_when_enabled(self) -> "PredictionExport":
-        if self.enabled and not self.folder:
-            raise ValueError("export.enabled is true but export.folder is not set")
-        return self
+    # Name of the sub-folder created inside the run's result folder.
+    SUBFOLDER: tp.ClassVar[str] = "export"
 
-    def build(self) -> "PredictionExporter":
-        assert self.folder is not None
+    def build(self, result_folder: str | Path) -> "PredictionExporter":
+        """Exporter writing to ``<result_folder>/export`` (created on first use)."""
         return PredictionExporter(
-            folder=self.folder, decimate=self.decimate, dtype=self.dtype
+            folder=Path(result_folder) / self.SUBFOLDER,
+            decimate=self.decimate,
+            dtype=self.dtype,
         )
 
 

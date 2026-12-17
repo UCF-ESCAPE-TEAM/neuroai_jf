@@ -135,12 +135,24 @@ def test_rerun_overwrites(tmp_path) -> None:
     assert np.load(folder / "y_pred.npy").shape == (N_WINDOWS, N_FRAMES, N_OUT)
 
 
-def test_config_block() -> None:
+def test_config_block(tmp_path) -> None:
     assert not PredictionExport().enabled
-    assert not PredictionExport(enabled=False, folder="/x").enabled
-    with pytest.raises(pydantic.ValidationError, match="export.folder is not set"):
-        PredictionExport(enabled=True)
     with pytest.raises(pydantic.ValidationError):
-        PredictionExport(enabled=True, folder="/x", decimate=0)
-    exporter = PredictionExport(enabled=True, folder="/x", decimate=40).build()
+        PredictionExport(enabled=True, decimate=0)
+    with pytest.raises(pydantic.ValidationError):  # the destination is not configurable
+        PredictionExport(enabled=True, folder="/x")  # type: ignore[call-arg]
+    exporter = PredictionExport(enabled=True, decimate=40).build(tmp_path)
     assert isinstance(exporter, PredictionExporter) and exporter.decimate == 40
+    assert exporter.folder == tmp_path / "export"
+
+
+def test_export_folder_is_created_inside_the_result_folder(tmp_path) -> None:
+    result_folder = tmp_path / "run"
+    result_folder.mkdir()
+    _run(tmp_path, exporter=PredictionExport(enabled=True).build(result_folder))
+    assert sorted(p.name for p in (result_folder / "export").iterdir()) == [
+        "info.json",
+        "metadata.csv",
+        "y_pred.npy",
+        "y_true.npy",
+    ]
