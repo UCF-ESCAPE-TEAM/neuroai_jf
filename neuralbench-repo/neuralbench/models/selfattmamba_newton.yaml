@@ -165,12 +165,19 @@ infra:
 # (the defaults set neither), or sbatch rejects them and training fails with
 # "An account must be specified using --account".
 # ======================================================================
+# They also need the same node exclusion as the training job: a cache job
+# that landed on evc17 failed at launch (sacct: FAILED, ExitCode 0:53,
+# elapsed 0 s) and took the training job down with it.
 data:
   neuro:
     infra:
       slurm_account: "ywen"
+      slurm_additional_parameters:
+        exclude: "evc[1-13,15-21,26]"
   target:
     infra:
       slurm_account: "ywen"
       timeout_min: 180
       gpus_per_node: 1
+      slurm_additional_parameters:
+        exclude: "evc[1-13,15-21,26]"
