@@ -156,3 +156,21 @@ infra:
   slurm_setup:
     - "unset OPENBLAS_NUM_THREADS MKL_NUM_THREADS"
     - "export OMP_NUM_THREADS=$SLURM_CPUS_PER_TASK"
+
+# ======================================================================
+# The data extractors submit their OWN Slurm jobs from inside the training
+# job to build the EMG / pose cache (data.neuro.infra, data.target.infra in
+# defaults/config.yaml). Those jobs do not inherit the block above, so they
+# need the account too, plus a walltime and a GPU for the target extractor
+# (the defaults set neither), or sbatch rejects them and training fails with
+# "An account must be specified using --account".
+# ======================================================================
+data:
+  neuro:
+    infra:
+      slurm_account: "ywen"
+  target:
+    infra:
+      slurm_account: "ywen"
+      timeout_min: 180
+      gpus_per_node: 1
