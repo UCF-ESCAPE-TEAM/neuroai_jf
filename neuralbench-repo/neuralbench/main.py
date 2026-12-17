@@ -60,6 +60,7 @@ from .data import Data as Data  # noqa: F401
 from .model_factory import build_brain_model
 from .modules import DownstreamWrapper
 from .pl_module import BrainModule
+from .prediction_export import PredictionExport
 from .utils import TrainerConfig, compute_class_weights_from_dataset
 
 LOGGER = logging.getLogger(__name__)
@@ -101,6 +102,9 @@ class Experiment(BaseExperiment):
     # When True, raw per-window test predictions/targets are folded into the
     # cached ``run`` result (see ``WindowPredictionCollector``).
     save_test_predictions: bool = False
+    # Opt-in export of test predictions/targets to a chosen folder
+    # (``export: {enabled: true, folder: ...}``); see ``prediction_export.py``.
+    export: PredictionExport = PredictionExport()
 
     # Weights & Biases
     csv_config: CsvLoggerConfig | None = None
@@ -313,6 +317,8 @@ class Experiment(BaseExperiment):
                         folder=uid_folder / self._TEST_PREDICTIONS_DIR
                     )
                 )
+            if self.export.enabled:
+                callbacks.append(self.export.build())
             if self.test_full_metrics:
                 callbacks.append(RecordingLevelEval())
             if self.test_full_retrieval_metrics:
@@ -474,6 +480,11 @@ class Experiment(BaseExperiment):
         runs on the cache keys they had before LoRA support landed.
         """
         excluded = ["wandb_config", "csv_config", "brain_model_name", "space_name"]
+        if not self.export.enabled:
+            # A disabled export block (whatever its folder) keeps the run on the
+            # cache key it has without the block; enabling it gives a fresh entry,
+            # so the test loop really runs instead of returning a cached result.
+            excluded.append("export")
         wrapper = self.downstream_model_wrapper
         if wrapper is not None and wrapper.lora_config is None:
             excluded += [
