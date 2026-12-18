@@ -1,0 +1,92 @@
+# ======================================================================
+# VEMG2Pose (Salter et al., NeurIPS 2024): emg2pose's regression baseline,
+# exactly as tasks/emg/pose/config.yaml sets it up, with nothing added.
+# This file holds the model block of vemg2pose.yaml plus the Newton SLURM
+# resources; everything else is the task default:
+#
+#   model      braindecode VEMG2Pose (TDS encoder + pose-conditioned LSTM
+#              decoder, velocity integration), default hyper-parameters
+#   input      unfiltered EMG, StandardScaler, uV scale; no front end
+#   loss       L1Loss on the joint angles (radians)       -- no OHEM / GHM
+#   optimiser  Adam, lr 1e-3, constant (scheduler: null)  -- no OneCycle
+#   training   100 epochs max, patience 50 on val/mae, gradient clip 1.0
+#   augment    emg2pose's band rotation, offsets [-1, 0, 1] (part of the
+#              paper's recipe, so it stays)
+#   batch      128 windows, one GPU
+#   windows    IK-failure-free only (min_finite_target_fraction 1.0)
+#
+# Not here on purpose: channel attention, Mamba, per-window z-score,
+# hard-example losses, C-Mixup, pretraining, test-time tricks, export.
+# ======================================================================
+brain_model_config:
+  =replace=: true
+  name: VEMG2Pose
+  kwargs:
+    sfreq: 2000.0
+csv_config: {}
+delete_checkpoints_on_exit: false
+
+# ======================================================================
+# Newton (UCF GPU cluster) SLURM resources -- from tutorial/neuralbench_slurm_infra.md.
+# Top-level `infra:` merges key by key into neuralbench/defaults/config.yaml
+# and is NOT part of the cache key, so this file shares results with
+# vemg2pose.yaml. ONE GPU: data.batch_size (128) is per device, and the
+# baseline is defined at batch 128; DDP on 2 GPUs would make it 256.
+# Cluster rules since the Dec 2026 Newton update (Slurm 25.11.9):
+#   - every job needs an allocation account (--account); set slurm_account below
+#   - every job needs a walltime (--time) and at least 1 GPU, including the
+#     interactive session used to launch
+#   - maximum job time is 7 days (timeout_min <= 10080)
+#   - `highgpu` nodes need at least 4 GPUs; this file stays on `normal`
+#   - `jobstats <jobID>` reports CPU/GPU efficiency after a run
+# Launch from a compute node, never evuser2:
+#   srun -p short --account=ywen --gpus=1 --time=02:00:00 --pty bash
+#   module purge && module load anaconda/anaconda-2024.10 && conda activate challenge_2026
+#   export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
+#   neuralbench emg pose -m vemg2pose_newton        # inside tmux; -r retries a failed job
+# Other test sets: add --dataset heldout_user (or heldout_stage).
+# Do not put `module purge` in slurm_setup (the anaconda modulefile loops on unload).
+# ======================================================================
+infra:
+  gpus_per_node: 1
+  tasks_per_node: 1
+  cpus_per_task: 10          # keep equal to N_CPUS (data.num_workers) in ~/.neuralbench/config.json
+  mem_gb: 64
+  # The task config caps training at 100 epochs for about 0.3 h/epoch (~30 h).
+  # 72 h leaves room for a slower node; the cluster maximum is 7 days (10080).
+  timeout_min: 4320
+  slurm_account: "ywen"      # allocation account; written to the job script as #SBATCH --account=ywen
+  slurm_use_srun: true       # required for tasks_per_node > 1; harmless at 1
+  slurm_additional_parameters:
+    exclude: "evc[1-13,15-21,26]"   # stay on evc22-50
+    mail-type: "END,FAIL"
+    mail-user: "ji045311@ucf.edu"
+  slurm_setup:
+    - "unset OPENBLAS_NUM_THREADS MKL_NUM_THREADS"
+    - "export OMP_NUM_THREADS=$SLURM_CPUS_PER_TASK"
+
+# ======================================================================
+# The data extractors submit their OWN Slurm jobs from inside the training
+# job to build the EMG / pose cache (data.neuro.infra, data.target.infra);
+# they sit in the same `data:` block as the window length.
+# Those jobs do not inherit the block above, so they need the account and
+# the node exclusion too, or sbatch rejects them ("An account must be
+# specified using --account") and training fails with them.
+# Walltime (600 min) and the target extractor's GPU come from
+# tasks/emg/pose/config.yaml and are left as they are: this model's 5.895-s
+# windows may need the cache rebuilt, and 180 min has timed out before.
+# ======================================================================
+data:
+  # 1790 samples of TDS left context on top of the 5-s evaluation window, so the
+  # model emits the 10000 frames emg2pose scores (regression_vemg2pose.yaml).
+  duration: 5.895
+  neuro:
+    infra:
+      slurm_account: "ywen"
+      slurm_additional_parameters:
+        exclude: "evc[1-13,15-21,26]"
+  target:
+    infra:
+      slurm_account: "ywen"
+      slurm_additional_parameters:
+        exclude: "evc[1-13,15-21,26]"
